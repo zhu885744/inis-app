@@ -1,0 +1,76 @@
+<template>
+	<view class="nav" :style="{ paddingTop: statusBarHeight + 'px' }">
+		<view class="nav-btn" @click="onBack">
+			<text class="nav-icon">‹</text>
+		</view>
+		<text class="nav-title ellipsis">{{ title }}</text>
+		<view class="nav-holder"></view>
+	</view>
+</template>
+
+<script setup>
+import { onMounted, ref } from 'vue'
+import { backOrHome } from '@/utils/nav'
+
+/**
+ * 通用顶部导航（页面均使用 navigationStyle: custom）
+ *
+ * 只提供「返回 + 标题」，右侧操作由页面自己在内容里放，避免组件过度抽象。
+ */
+const props = defineProps({
+	title: {
+		type: String,
+		default: ''
+	}
+})
+
+const emit = defineEmits(['back'])
+
+const statusBarHeight = ref(0)
+
+function onBack(): void {
+	emit('back')
+	backOrHome()
+}
+
+onMounted(() => {
+	const info = uni.getWindowInfo()
+	statusBarHeight.value = Number(info.statusBarHeight ?? 0)
+})
+</script>
+
+<style>
+.nav {
+	flex-direction: row;
+	align-items: center;
+	padding-left: 8px;
+	padding-right: 12px;
+	padding-bottom: 6px;
+	background-color: #ffffff;
+}
+
+.nav-btn {
+	width: 36px;
+	height: 36px;
+	align-items: center;
+	justify-content: center;
+}
+
+.nav-icon {
+	font-size: 26px;
+	line-height: 28px;
+	color: #1d1d1f;
+}
+
+.nav-title {
+	flex: 1;
+	font-size: 16px;
+	font-weight: 600;
+	color: #1d1d1f;
+}
+
+.nav-holder {
+	width: 36px;
+	height: 36px;
+}
+</style>

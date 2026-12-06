@@ -38,11 +38,11 @@ const tabs = [
 	{ key: 'mine', label: '我的', icon: '☺', path: '/pages/mine/index', center: false }
 ]
 
-const READY_KEYS = ['index', 'mine']
+const READY_KEYS = ['index', 'message', 'mine']
 
 function onTap(tab: any): void {
 	if (tab.center) {
-		toast('发布功能正在迁移中')
+		uni.navigateTo({ url: '/pages/publish/index' })
 		return
 	}
 	if (!READY_KEYS.includes(tab.key)) {

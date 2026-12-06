@@ -1,0 +1,505 @@
+<template>
+	<view class="page">
+		<PageNav title="主页"></PageNav>
+
+		<view v-if="loadingProfile" class="state">
+			<text class="state-text">加载中…</text>
+		</view>
+
+		<view v-else class="content">
+			<!-- 资料卡 -->
+			<view class="profile-card">
+				<view class="profile-row">
+					<UserAvatar :src="avatar" :name="nickname" :size="64"></UserAvatar>
+					<view class="profile-main">
+						<text class="profile-name ellipsis">{{ nickname }}</text>
+						<text class="profile-id">ID {{ uid }}</text>
+					</view>
+					<view v-if="canFollow" class="follow-btn" :class="{ 'is-following': following }" @click="toggleFollow">
+						<text class="follow-text" :class="{ 'is-following': following }">{{ following ? '已关注' : '关注' }}</text>
+					</view>
+					<view v-else-if="isSelf" class="edit-btn" @click="openEdit">
+						<text class="edit-text">编辑资料</text>
+					</view>
+				</view>
+
+				<text v-if="description !== ''" class="profile-desc">{{ description }}</text>
+
+				<view class="stats-row">
+					<view class="stat">
+						<text class="stat-value">{{ formatCount(stats.follow) }}</text>
+						<text class="stat-label">关注</text>
+					</view>
+					<view class="stat">
+						<text class="stat-value">{{ formatCount(stats.fans) }}</text>
+						<text class="stat-label">粉丝</text>
+					</view>
+					<view class="stat">
+						<text class="stat-value">{{ formatCount(stats.moment) }}</text>
+						<text class="stat-label">动态</text>
+					</view>
+					<view class="stat">
+						<text class="stat-value">{{ formatCount(stats.article) }}</text>
+						<text class="stat-label">文章</text>
+					</view>
+					<view class="stat">
+						<text class="stat-value">{{ formatCount(stats.likes) }}</text>
+						<text class="stat-label">获赞</text>
+					</view>
+				</view>
+			</view>
+
+			<!-- 内容切换 -->
+			<view class="tabs">
+				<view class="tab" @click="switchTab('moments')">
+					<text class="tab-text" :class="{ 'is-active': tab === 'moments' }">动态</text>
+					<view v-if="tab === 'moments'" class="tab-line"></view>
+				</view>
+				<view class="tab" @click="switchTab('articles')">
+					<text class="tab-text" :class="{ 'is-active': tab === 'articles' }">文章</text>
+					<view v-if="tab === 'articles'" class="tab-line"></view>
+				</view>
+			</view>
+
+			<view v-if="loadingList" class="state">
+				<text class="state-text">加载中…</text>
+			</view>
+
+			<view v-else-if="list.length === 0" class="state">
+				<text class="state-text">{{ tab === 'moments' ? '还没有发布动态' : '还没有发布文章' }}</text>
+			</view>
+
+			<view v-else class="list">
+				<view v-for="item in list" :key="item.key" class="row" @click="openDetail(item)">
+					<image v-if="item.cover !== ''" class="row-cover" :src="item.cover" mode="aspectFill" />
+					<view v-else class="row-cover row-cover-empty">
+						<text class="row-cover-text">无封面</text>
+					</view>
+					<view class="row-main">
+						<text class="row-title">{{ item.title }}</text>
+						<view class="row-meta">
+							<text class="row-time">{{ item.timeText }}</text>
+							<text class="row-like">♡ {{ formatCount(item.likes) }}</text>
+						</view>
+					</view>
+				</view>
+
+				<view class="load-more" @click="loadMore">
+					<text class="load-more-text">{{ loadingList ? '加载中…' : finished ? '没有更多了' : '加载更多' }}</text>
+				</view>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup>
+import { computed, ref } from 'vue'
+import { onLoad, onReachBottom } from '@dcloudio/uni-app'
+import PageNav from '@/components/PageNav.uvue'
+import UserAvatar from '@/components/UserAvatar.uvue'
+import { getUserInfo } from '@/api/users'
+import { getMyArticles } from '@/api/article'
+import { getMyMoments } from '@/api/moments'
+import { follow, getRelation, getSocialStats, unfollow } from '@/api/interaction'
+import { isLogin, uid as myUid } from '@/stores/user'
+import { requireLogin } from '@/utils/auth'
+import { formatCount, formatTime, parseImageList } from '@/utils/helper'
+import { plainText } from '@/utils/markdown'
+import { mediaUrl } from '@/utils/url'
+import { toast } from '@/utils/toast'
+
+/**
+ * 作者主页
+ *
+ * 路由参数：uid
+ * 内容分「动态 / 文章」两栏，分页加载；自己进自己的主页时把关注按钮换成编辑资料。
+ */
+const uid = ref(0)
+const nickname = ref('用户')
+const avatar = ref('')
+const description = ref('')
+const loadingProfile = ref(true)
+
+const stats = ref<any>({ follow: 0, fans: 0, moment: 0, article: 0, likes: 0 })
+const following = ref(false)
+const followBusy = ref(false)
+
+const tab = ref('moments')
+const list = ref<any[]>([])
+const loadingList = ref(false)
+const finished = ref(false)
+const pageNo = ref(0)
+
+const isSelf = computed<boolean>(() => Number(myUid.value) > 0 && Number(myUid.value) === uid.value)
+const canFollow = computed<boolean>(() => uid.value > 0 && !isSelf.value)
+
+function normalizeMoment(item: any): any {
+	const images = parseImageList(item.images)
+	const text = plainText(item.content)
+	const title = text.length > 60 ? text.substring(0, 60) + '…' : text === '' ? '分享图片' : text
+	const like = item.result == null ? null : item.result.like
+	const likes = Array.isArray(like) ? (like as any[]).length : Number(item.likes ?? 0)
+	return {
+		key: 'moment-' + item.id,
+		id: Number(item.id ?? 0),
+		type: 'moment',
+		title: title,
+		cover: images.length > 0 ? mediaUrl(images[0]) : '',
+		timeText: formatTime(item.create_time),
+		likes: likes
+	}
+}
+
+function normalizeArticle(item: any): any {
+	const images = parseImageList(item.covers)
+	const like = item.result == null ? null : item.result.like
+	const likes = Array.isArray(like) ? (like as any[]).length : Number(item.likes ?? 0)
+	const title = item.title == null || `${item.title}` === '' ? '无标题' : `${item.title}`
+	return {
+		key: 'article-' + item.id,
+		id: Number(item.id ?? 0),
+		type: 'article',
+		title: title,
+		cover: images.length > 0 ? mediaUrl(images[0]) : '',
+		timeText: formatTime(item.publish_time == null ? item.create_time : item.publish_time),
+		likes: likes
+	}
+}
+
+async function loadProfile(): Promise<void> {
+	loadingProfile.value = true
+	try {
+		const info: any = await getUserInfo(uid.value)
+		if (info != null) {
+			const name = info.nickname
+			nickname.value = name == null || `${name}` === '' ? '用户' : `${name}`
+			avatar.value = info.avatar == null ? '' : `${info.avatar}`
+			description.value = info.description == null ? '' : `${info.description}`
+			if (Number(info.id ?? 0) > 0) uid.value = Number(info.id)
+		}
+
+		const data: any = await getSocialStats(uid.value).catch(() => null)
+		if (data != null) {
+			stats.value = {
+				follow: Number(data.follow ?? 0),
+				fans: Number(data.fans ?? 0),
+				moment: Number(data.moment ?? 0),
+				article: Number(data.article ?? 0),
+				likes: Number(data.likes ?? 0)
+			}
+		}
+	} catch (e) {
+		toast('用户不存在或加载失败')
+	} finally {
+		loadingProfile.value = false
+	}
+
+	if (isLogin.value && canFollow.value) {
+		try {
+			const relation: any = await getRelation(uid.value)
+			following.value = relation != null && relation.is_following === true
+		} catch (e) {
+			following.value = false
+		}
+	}
+}
+
+async function loadList(reset: boolean): Promise<void> {
+	if (loadingList.value) return
+	if (!reset && finished.value) return
+	loadingList.value = true
+
+	const nextPage = reset ? 1 : pageNo.value + 1
+	try {
+		const result: any = tab.value === 'moments'
+			? await getMyMoments(uid.value, nextPage, 10)
+			: await getMyArticles(uid.value, nextPage, 10)
+
+		const rows: any[] = result == null || result.data == null ? [] : result.data
+		const mapped: any[] = []
+		for (let i = 0; i < rows.length; i++) {
+			mapped.push(tab.value === 'moments' ? normalizeMoment(rows[i]) : normalizeArticle(rows[i]))
+		}
+
+		list.value = reset ? mapped : list.value.concat(mapped)
+		pageNo.value = nextPage
+		finished.value = rows.length < 10
+	} catch (e) {
+		finished.value = true
+	} finally {
+		loadingList.value = false
+	}
+}
+
+function switchTab(key: string): void {
+	if (tab.value === key) return
+	tab.value = key
+	list.value = []
+	pageNo.value = 0
+	finished.value = false
+	loadList(true)
+}
+
+function loadMore(): void {
+	if (finished.value || loadingList.value) return
+	loadList(false)
+}
+
+function openDetail(item: any): void {
+	uni.navigateTo({ url: '/pages/detail/index?type=' + item.type + '&id=' + item.id })
+}
+
+function openEdit(): void {
+	uni.navigateTo({ url: '/pages/profile/index' })
+}
+
+async function toggleFollow(): Promise<void> {
+	if (!requireLogin('登录后才能关注')) return
+	if (followBusy.value) return
+	followBusy.value = true
+
+	try {
+		if (following.value) {
+			await unfollow(uid.value)
+			following.value = false
+			stats.value.fans = Math.max(0, Number(stats.value.fans) - 1)
+		} else {
+			await follow(uid.value)
+			following.value = true
+			stats.value.fans = Number(stats.value.fans) + 1
+			toast('已关注', 'success')
+		}
+	} catch (e) {
+		// 错误提示由请求层给出
+	} finally {
+		followBusy.value = false
+	}
+}
+
+onLoad((options) => {
+	if (options != null && options.uid != null) uid.value = Number(`${options.uid}`)
+	loadProfile()
+	loadList(true)
+})
+
+onReachBottom(() => {
+	loadMore()
+})
+</script>
+
+<style>
+.page {
+	flex: 1;
+	background-color: #f5f5f5;
+}
+
+.state {
+	padding-top: 60px;
+	align-items: center;
+}
+
+.state-text {
+	font-size: 12px;
+	color: #9a9a9a;
+}
+
+.profile-card {
+	padding: 18px 16px 12px 16px;
+	background-color: #ffffff;
+}
+
+.profile-row {
+	flex-direction: row;
+	align-items: center;
+}
+
+.profile-main {
+	flex: 1;
+	margin-left: 12px;
+}
+
+.profile-name {
+	font-size: 18px;
+	font-weight: 700;
+	color: #1d1d1f;
+}
+
+.profile-id {
+	margin-top: 3px;
+	font-size: 11px;
+	color: #b0b0b0;
+}
+
+.follow-btn {
+	height: 30px;
+	padding-left: 16px;
+	padding-right: 16px;
+	border-radius: 15px;
+	background-color: #ff2442;
+	align-items: center;
+	justify-content: center;
+}
+
+.follow-btn.is-following {
+	background-color: #f2f2f2;
+}
+
+.follow-text {
+	font-size: 12px;
+	color: #ffffff;
+}
+
+.follow-text.is-following {
+	color: #8a8a8a;
+}
+
+.edit-btn {
+	height: 30px;
+	padding-left: 14px;
+	padding-right: 14px;
+	border-radius: 15px;
+	background-color: #f2f2f2;
+	align-items: center;
+	justify-content: center;
+}
+
+.edit-text {
+	font-size: 12px;
+	color: #4b4b4b;
+}
+
+.profile-desc {
+	margin-top: 12px;
+	font-size: 13px;
+	line-height: 20px;
+	color: #5a5a5a;
+}
+
+.stats-row {
+	flex-direction: row;
+	margin-top: 14px;
+	padding-top: 12px;
+	border-top-width: 1px;
+	border-top-style: solid;
+	border-top-color: #f4f4f4;
+}
+
+.stat {
+	flex: 1;
+	align-items: center;
+}
+
+.stat-value {
+	font-size: 15px;
+	font-weight: 600;
+	color: #1d1d1f;
+}
+
+.stat-label {
+	margin-top: 2px;
+	font-size: 10px;
+	color: #9a9a9a;
+}
+
+.tabs {
+	flex-direction: row;
+	margin-top: 8px;
+	padding-left: 16px;
+	background-color: #ffffff;
+}
+
+.tab {
+	align-items: center;
+	margin-right: 24px;
+	padding-top: 10px;
+	padding-bottom: 8px;
+}
+
+.tab-text {
+	font-size: 14px;
+	color: #8a8a8a;
+}
+
+.tab-text.is-active {
+	font-weight: 700;
+	color: #1d1d1f;
+}
+
+.tab-line {
+	margin-top: 4px;
+	width: 16px;
+	height: 2px;
+	border-radius: 1px;
+	background-color: #ff2442;
+}
+
+.list {
+	margin-top: 8px;
+	background-color: #ffffff;
+}
+
+.row {
+	flex-direction: row;
+	padding: 12px 14px;
+	border-bottom-width: 1px;
+	border-bottom-style: solid;
+	border-bottom-color: #f4f4f4;
+}
+
+.row-cover {
+	width: 74px;
+	height: 74px;
+	border-radius: 6px;
+	background-color: #f2f2f2;
+}
+
+.row-cover-empty {
+	align-items: center;
+	justify-content: center;
+}
+
+.row-cover-text {
+	font-size: 10px;
+	color: #b0b0b0;
+}
+
+.row-main {
+	flex: 1;
+	margin-left: 10px;
+	justify-content: space-between;
+}
+
+.row-title {
+	font-size: 14px;
+	line-height: 20px;
+	color: #1d1d1f;
+}
+
+.row-meta {
+	flex-direction: row;
+	align-items: center;
+	margin-top: 8px;
+}
+
+.row-time {
+	flex: 1;
+	font-size: 11px;
+	color: #b0b0b0;
+}
+
+.row-like {
+	font-size: 11px;
+	color: #b0b0b0;
+}
+
+.load-more {
+	padding-top: 14px;
+	padding-bottom: 20px;
+	align-items: center;
+}
+
+.load-more-text {
+	font-size: 12px;
+	color: #9a9a9a;
+}
+</style>

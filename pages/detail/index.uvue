@@ -1,0 +1,1071 @@
+<template>
+	<view class="page">
+		<PageNav :title="navTitle"></PageNav>
+
+		<view v-if="loading" class="state">
+			<text class="state-text">加载中…</text>
+		</view>
+
+		<view v-else-if="detail === null" class="state">
+			<text class="state-text">内容不存在或已被删除</text>
+		</view>
+
+		<view v-else class="content">
+			<!-- 封面（仅文章） -->
+			<image
+				v-if="cover !== ''"
+				class="cover"
+				:src="cover"
+				mode="aspectFill"
+				@click="previewImages([cover], 0)"
+			/>
+
+			<!-- 标题 + 作者 -->
+			<view class="panel">
+				<text v-if="title !== ''" class="title">{{ title }}</text>
+
+				<view class="author-row">
+					<view class="author-left" @click="openAuthor">
+						<UserAvatar :src="authorAvatar" :name="authorName" :size="36"></UserAvatar>
+						<view class="author-main">
+							<text class="author-name ellipsis">{{ authorName }}</text>
+							<text class="author-meta">{{ timeText }}</text>
+						</view>
+					</view>
+					<view v-if="canFollow" class="follow-btn" :class="{ 'is-following': following }" @click="toggleFollow">
+						<text class="follow-text" :class="{ 'is-following': following }">{{ following ? '已关注' : '关注' }}</text>
+					</view>
+				</view>
+
+				<view v-if="type === 'article'" class="meta-row">
+					<text class="meta-text">{{ viewsText }} 浏览</text>
+					<text class="meta-dot">·</text>
+					<text class="meta-text">{{ wordText }} 字</text>
+					<text class="meta-dot">·</text>
+					<text class="meta-text">约 {{ minutes }} 分钟</text>
+				</view>
+
+				<!-- 文章正文：Markdown 拆块渲染 -->
+				<view v-if="type === 'article'" class="body">
+					<view v-for="(block, index) in blocks" :key="index">
+						<text v-if="block.type === 'h1'" class="md-h1">{{ block.text }}</text>
+						<text v-else-if="block.type === 'h2'" class="md-h2">{{ block.text }}</text>
+						<text v-else-if="block.type === 'h3'" class="md-h3">{{ block.text }}</text>
+						<text v-else-if="block.type === 'p'" class="md-p">{{ block.text }}</text>
+						<view v-else-if="block.type === 'quote'" class="md-quote">
+							<text class="md-quote-text">{{ block.text }}</text>
+						</view>
+						<view v-else-if="block.type === 'list'" class="md-list">
+							<view v-for="(row, rowIndex) in block.rows" :key="rowIndex" class="md-list-row">
+								<text class="md-list-dot">{{ row.label }}</text>
+								<text class="md-list-text">{{ row.text }}</text>
+							</view>
+						</view>
+						<view v-else-if="block.type === 'code'" class="md-code">
+							<text class="md-code-text">{{ block.text }}</text>
+						</view>
+						<view v-else-if="block.type === 'hr'" class="md-hr"></view>
+						<image
+							v-else-if="block.type === 'image'"
+							class="md-image"
+							:src="block.src"
+							mode="widthFix"
+							@click="previewBlocks(index)"
+						/>
+						<view v-else-if="block.type === 'video'" class="md-media">
+							<text class="md-media-tag">视频</text>
+							<text class="md-media-text">点击复制播放地址</text>
+						</view>
+						<view v-else-if="block.type === 'audio'" class="md-media" @click="copyUrl(block.src)">
+							<text class="md-media-tag">音频</text>
+							<text class="md-media-text">点击复制播放地址</text>
+						</view>
+						<view v-else-if="block.type === 'file'" class="md-media" @click="copyUrl(block.src)">
+							<text class="md-media-tag">附件</text>
+							<text class="md-media-text">点击复制下载地址</text>
+						</view>
+					</view>
+				</view>
+
+				<!-- 动态正文 + 图片 -->
+				<view v-else class="body">
+					<text v-for="(line, index) in paragraphs" :key="index" class="moment-line">{{ line }}</text>
+
+					<view v-if="images.length === 1" class="moment-single" @click="previewImages(images, 0)">
+						<image class="moment-single-image" :src="images[0]" mode="aspectFill" />
+					</view>
+					<view v-else-if="images.length > 1" class="moment-grid">
+						<image
+							v-for="(url, index) in images"
+							:key="url"
+							class="moment-grid-image"
+							:src="url"
+							mode="aspectFill"
+							@click="previewImages(images, index)"
+						/>
+					</view>
+
+					<view v-if="location !== ''" class="location">
+						<text class="location-text">📍 {{ location }}</text>
+					</view>
+				</view>
+
+				<!-- 标签 / 分类（文章） -->
+				<view v-if="type === 'article' && (groupName !== '' || tags.length > 0)" class="chip-row">
+					<view v-if="groupName !== ''" class="chip">
+						<text class="chip-text">{{ groupName }}</text>
+					</view>
+					<view v-for="tag in tags" :key="tag.id" class="chip" @click="openTopic(tag.name)">
+						<text class="chip-text">#{{ tag.name }}</text>
+					</view>
+				</view>
+			</view>
+
+			<!-- 评论 -->
+			<CommentList
+				:bind-id="id"
+				:bind-type="commentBindType"
+				:allow="commentAllow"
+				:refresh-key="commentRefresh"
+				@loaded="onCommentsLoaded"
+				@reply="onReply"
+			></CommentList>
+
+			<view class="bottom-space"></view>
+		</view>
+
+		<!-- 底部操作栏 -->
+		<view v-if="detail !== null" class="action-bar" :style="{ paddingBottom: safeBottom + 'px' }">
+			<view v-if="commentAllow" class="comment-pill" @click="openCommentEditor(null)">
+				<text class="comment-pill-text">说点什么…</text>
+			</view>
+			<view v-else class="comment-pill is-disabled">
+				<text class="comment-pill-text">评论已关闭</text>
+			</view>
+
+			<view class="action-item" @click="toggleLike">
+				<text class="action-icon" :class="{ 'is-liked': liked }">{{ liked ? '♥' : '♡' }}</text>
+				<text class="action-text" :class="{ 'is-liked': liked }">{{ likeText }}</text>
+			</view>
+
+			<view class="action-item" @click="toggleCollect">
+				<text class="action-icon" :class="{ 'is-collected': collected }">{{ collected ? '★' : '☆' }}</text>
+				<text class="action-text" :class="{ 'is-collected': collected }">{{ collected ? '已收藏' : '收藏' }}</text>
+			</view>
+
+			<view class="action-item">
+				<text class="action-icon">💬</text>
+				<text class="action-text">{{ commentText }}</text>
+			</view>
+		</view>
+
+		<!-- 评论编辑浮层 -->
+		<view v-if="commentOpen" class="editor-mask" @click="closeCommentEditor">
+			<view class="editor-panel" :style="{ paddingBottom: safeBottom + 12 + 'px' }" @click.stop>
+				<view class="editor-head">
+					<text class="editor-title">{{ replyName === '' ? '发表评论' : '回复 ' + replyName }}</text>
+					<text class="editor-cancel" @click="closeCommentEditor">取消</text>
+				</view>
+				<textarea
+					class="editor-input"
+					v-model="commentDraft"
+					:placeholder="replyName === '' ? '说点什么…' : '回复 ' + replyName"
+					:maxlength="500"
+					auto-height
+				/>
+				<view class="editor-foot">
+					<text class="editor-count">{{ commentDraft.length }}/500</text>
+					<view class="editor-send" :style="{ opacity: sending ? 0.6 : 1 }" @click="submitComment">
+						<text class="editor-send-text">{{ sending ? '发送中…' : '发送' }}</text>
+					</view>
+				</view>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup>
+import { computed, onMounted, ref } from 'vue'
+import { onLoad } from '@dcloudio/uni-app'
+import PageNav from '@/components/PageNav.uvue'
+import UserAvatar from '@/components/UserAvatar.uvue'
+import CommentList from '@/components/CommentList.uvue'
+import { getArticle } from '@/api/article'
+import { getMoment } from '@/api/moments'
+import { createComment } from '@/api/comment'
+import {
+	collect,
+	follow,
+	getRelation,
+	isCollected,
+	isLiked,
+	like,
+	uncollect,
+	unfollow,
+	unlike
+} from '@/api/interaction'
+import { isLogin, uid as myUid } from '@/stores/user'
+import { requireLogin } from '@/utils/auth'
+import { formatCount, formatTime, parseImageList } from '@/utils/helper'
+import { countWords, parseMarkdown, plainText, readingMinutes } from '@/utils/markdown'
+import { mediaUrl } from '@/utils/url'
+import { toast } from '@/utils/toast'
+
+/**
+ * 内容详情（文章 / 动态共用）
+ *
+ * 路由参数：type=article|moment、id
+ * - 文章：Markdown 拆块渲染（不依赖 rich-text）
+ * - 动态：纯文本段落 + 图片网格
+ * 互动：点赞、收藏、关注作者、评论（发表 / 回复）
+ */
+const type = ref('article')
+const id = ref(0)
+const detail = ref<any>(null)
+const loading = ref(true)
+const safeBottom = ref(0)
+
+const blocks = ref<any[]>([])
+const paragraphs = ref<string[]>([])
+const images = ref<string[]>([])
+const tags = ref<any[]>([])
+const cover = ref('')
+const title = ref('')
+const groupName = ref('')
+const location = ref('')
+const timeText = ref('')
+const viewsText = ref('0')
+const wordText = ref('0')
+const minutes = ref(1)
+
+const authorUid = ref(0)
+const authorName = ref('匿名用户')
+const authorAvatar = ref('')
+const following = ref(false)
+const followBusy = ref(false)
+
+const liked = ref(false)
+const likeCount = ref(0)
+const collected = ref(false)
+const collectCount = ref(0)
+const likeBusy = ref(false)
+const collectBusy = ref(false)
+
+const commentCount = ref(0)
+const commentRefresh = ref(0)
+const commentAllow = ref(true)
+const commentOpen = ref(false)
+const commentDraft = ref('')
+const replyId = ref(0)
+const replyName = ref('')
+const sending = ref(false)
+
+const navTitle = computed<string>(() => (type.value === 'article' ? '文章' : '动态'))
+/** 评论 / 点赞 / 收藏的 bind_type：文章是 article，动态是 moments */
+const commentBindType = computed<string>(() => (type.value === 'article' ? 'article' : 'moments'))
+const canFollow = computed<boolean>(() => authorUid.value > 0 && authorUid.value !== Number(myUid.value))
+const likeText = computed<string>(() => (likeCount.value > 0 ? formatCount(likeCount.value) : '点赞'))
+const commentText = computed<string>(() =>
+	commentCount.value > 0 ? formatCount(commentCount.value) : '评论'
+)
+
+function resetView(): void {
+	blocks.value = []
+	paragraphs.value = []
+	images.value = []
+	tags.value = []
+	cover.value = ''
+	title.value = ''
+	groupName.value = ''
+	location.value = ''
+	timeText.value = ''
+	viewsText.value = '0'
+	wordText.value = '0'
+	minutes.value = 1
+	authorUid.value = 0
+	authorName.value = '匿名用户'
+	authorAvatar.value = ''
+	following.value = false
+	liked.value = false
+	likeCount.value = 0
+	collected.value = false
+	collectCount.value = 0
+	commentCount.value = 0
+}
+
+function buildArticle(item: any): void {
+	title.value = item.title == null || `${item.title}` === '' ? '无标题' : `${item.title}`
+	const covers = parseImageList(item.covers)
+	cover.value = covers.length > 0 ? mediaUrl(covers[0]) : ''
+	timeText.value = formatTime(item.publish_time == null ? item.create_time : item.publish_time)
+	viewsText.value = formatCount(item.views)
+	wordText.value = formatCount(countWords(item.content))
+	minutes.value = readingMinutes(item.content)
+
+	const group = item.result == null || item.result.group == null ? null : item.result.group
+	if (group != null && group.name != null) groupName.value = `${group.name}`
+
+	const tagRows: any[] = item.result != null && Array.isArray(item.result.tags) ? item.result.tags : []
+	const nextTags: any[] = []
+	for (let i = 0; i < tagRows.length; i++) {
+		const row = tagRows[i]
+		if (row != null && row.name != null) nextTags.push({ id: Number(row.id ?? 0), name: `${row.name}` })
+	}
+	tags.value = nextTags
+
+	const parsed = parseMarkdown(item.content)
+	const nextBlocks: any[] = []
+	for (let i = 0; i < parsed.length; i++) {
+		const block = parsed[i]
+		let rows: any[] = []
+		if (block.type === 'list') {
+			for (let j = 0; j < block.items.length; j++) {
+				rows.push({ label: block.ordered ? `${j + 1}.` : '•', text: block.items[j] })
+			}
+		}
+		nextBlocks.push({
+			type: block.type,
+			text: block.text,
+			ordered: block.ordered,
+			items: block.items,
+			rows: rows,
+			src: block.type === 'image' || block.type === 'video' || block.type === 'audio' || block.type === 'file'
+				? mediaUrl(block.text)
+				: ''
+		})
+	}
+	blocks.value = nextBlocks
+}
+
+function buildMoment(item: any): void {
+	const content = item.content == null ? '' : `${item.content}`
+	const lines = content.replace(/\r\n?/g, '\n').split('\n')
+	const nextParagraphs: string[] = []
+	for (let i = 0; i < lines.length; i++) {
+		const line = plainText(lines[i])
+		if (line !== '') nextParagraphs.push(line)
+	}
+	paragraphs.value = nextParagraphs
+
+	const list = parseImageList(item.images)
+	const nextImages: string[] = []
+	for (let i = 0; i < list.length; i++) nextImages.push(mediaUrl(list[i]))
+	images.value = nextImages
+
+	location.value = item.location == null ? '' : `${item.location}`
+	timeText.value = formatTime(item.create_time)
+	viewsText.value = formatCount(item.views)
+	title.value = '动态'
+}
+
+function baseLikeCount(item: any): number {
+	const like = item.result == null ? null : item.result.like
+	if (like == null) return Number(item.likes ?? 0)
+	if (Array.isArray(like)) return (like as any[]).length
+	if (like.length != null) return Number(like.length)
+	if (like.count != null) return Number(like.count)
+	return Number(item.likes ?? 0)
+}
+
+function baseCollectCount(item: any): number {
+	const collectValue = item.result == null ? null : item.result.collect
+	if (collectValue == null) return Number(item.favorites ?? 0)
+	if (Array.isArray(collectValue)) return (collectValue as any[]).length
+	if (collectValue.length != null) return Number(collectValue.length)
+	if (collectValue.count != null) return Number(collectValue.count)
+	return Number(item.favorites ?? 0)
+}
+
+async function load(): Promise<void> {
+	loading.value = true
+	resetView()
+
+	try {
+		const data: any = type.value === 'article' ? await getArticle(id.value) : await getMoment(id.value)
+		if (data == null) {
+			detail.value = null
+			return
+		}
+		detail.value = data
+
+		const author = data.result == null || data.result.author == null ? null : data.result.author
+		if (author != null) {
+			authorUid.value = Number(author.id ?? 0)
+			authorName.value = author.nickname == null || `${author.nickname}` === '' ? '匿名用户' : `${author.nickname}`
+			authorAvatar.value = author.avatar == null ? '' : `${author.avatar}`
+		} else {
+			authorUid.value = Number(data.uid ?? 0)
+		}
+
+		const comment = data.result == null || data.result.comment == null ? null : data.result.comment
+		commentCount.value = comment == null ? 0 : Number(comment.count ?? 0)
+		commentAllow.value = comment == null || Number(comment.allow ?? 1) !== 2
+
+		if (type.value === 'article') buildArticle(data)
+		else buildMoment(data)
+
+		likeCount.value = baseLikeCount(data)
+		collectCount.value = baseCollectCount(data)
+	} catch (e) {
+		detail.value = null
+	} finally {
+		loading.value = false
+	}
+
+	if (detail.value != null) syncInteraction()
+}
+
+async function syncInteraction(): Promise<void> {
+	const targetType = type.value === 'article' ? 'article' : 'moments'
+
+	if (isLogin.value) {
+		try {
+			const results = await Promise.all([
+				isLiked(targetType, id.value).catch(() => null),
+				isCollected(targetType, id.value).catch(() => null)
+			])
+			const likeState: any = results[0]
+			const collectState: any = results[1]
+			if (likeState != null) {
+				liked.value = likeState.is_liked === true
+				likeCount.value = Number(likeState.count ?? likeCount.value)
+			}
+			if (collectState != null) {
+				collected.value = collectState.is_collected === true
+				collectCount.value = Number(collectState.count ?? collectCount.value)
+			}
+		} catch (e) {
+			// 状态拉取失败不影响阅读
+		}
+
+		if (canFollow.value) {
+			try {
+				const relation: any = await getRelation(authorUid.value)
+				following.value = relation != null && relation.is_following === true
+			} catch (e) {
+				following.value = false
+			}
+		}
+	}
+}
+
+async function toggleLike(): Promise<void> {
+	if (!requireLogin('登录后才能点赞')) return
+	if (likeBusy.value) return
+	likeBusy.value = true
+	const targetType = type.value === 'article' ? 'article' : 'moments'
+
+	try {
+		if (liked.value) {
+			await unlike(targetType, id.value)
+			liked.value = false
+			likeCount.value = Math.max(0, likeCount.value - 1)
+		} else {
+			await like(targetType, id.value)
+			liked.value = true
+			likeCount.value = likeCount.value + 1
+		}
+	} catch (e) {
+		// 错误提示由请求层给出，状态保持原样
+	} finally {
+		likeBusy.value = false
+	}
+}
+
+async function toggleCollect(): Promise<void> {
+	if (!requireLogin('登录后才能收藏')) return
+	if (collectBusy.value) return
+	collectBusy.value = true
+	const targetType = type.value === 'article' ? 'article' : 'moments'
+
+	try {
+		if (collected.value) {
+			await uncollect(targetType, id.value)
+			collected.value = false
+			collectCount.value = Math.max(0, collectCount.value - 1)
+			toast('已取消收藏')
+		} else {
+			await collect(targetType, id.value)
+			collected.value = true
+			collectCount.value = collectCount.value + 1
+			toast('收藏成功', 'success')
+		}
+	} catch (e) {
+		// 错误提示由请求层给出
+	} finally {
+		collectBusy.value = false
+	}
+}
+
+async function toggleFollow(): Promise<void> {
+	if (!requireLogin('登录后才能关注')) return
+	if (followBusy.value || authorUid.value <= 0) return
+	followBusy.value = true
+
+	try {
+		if (following.value) {
+			await unfollow(authorUid.value)
+			following.value = false
+		} else {
+			await follow(authorUid.value)
+			following.value = true
+			toast('已关注', 'success')
+		}
+	} catch (e) {
+		// 错误提示由请求层给出
+	} finally {
+		followBusy.value = false
+	}
+}
+
+function onCommentsLoaded(total: number): void {
+	commentCount.value = total
+}
+
+function openCommentEditor(comment: any): void {
+	if (!requireLogin('登录后才能评论')) return
+	replyId.value = comment == null ? 0 : Number(comment.id ?? 0)
+	replyName.value = comment == null ? '' : `${comment.authorName}`
+	commentDraft.value = ''
+	commentOpen.value = true
+}
+
+function closeCommentEditor(): void {
+	if (sending.value) return
+	commentOpen.value = false
+}
+
+function onReply(comment: any): void {
+	openCommentEditor(comment)
+}
+
+async function submitComment(): Promise<void> {
+	if (sending.value) return
+	const text = commentDraft.value.trim()
+	if (text === '') {
+		toast('请输入评论内容')
+		return
+	}
+
+	sending.value = true
+	try {
+		const result: any = await createComment({
+			bind_id: id.value,
+			bind_type: commentBindType.value,
+			pid: replyId.value,
+			content: text
+		})
+		const pending = result != null && result.pending === true
+		commentOpen.value = false
+		commentDraft.value = ''
+		replyId.value = 0
+		replyName.value = ''
+		if (pending) {
+			toast('评论已提交，审核通过后显示')
+		} else {
+			toast('评论成功', 'success')
+			commentRefresh.value = commentRefresh.value + 1
+		}
+	} catch (e) {
+		// 错误提示由请求层给出
+	} finally {
+		sending.value = false
+	}
+}
+
+function previewImages(list: string[], current: number): void {
+	if (list.length === 0) return
+	const index = current < 0 ? 0 : current >= list.length ? list.length - 1 : current
+	uni.previewImage({ urls: list, current: list[index] })
+}
+
+function previewBlocks(index: number): void {
+	const list: string[] = []
+	let current = 0
+	for (let i = 0; i < blocks.value.length; i++) {
+		const block = blocks.value[i]
+		if (block.type !== 'image') continue
+		if (i === index) current = list.length
+		list.push(block.src)
+	}
+	previewImages(list, current)
+}
+
+function copyUrl(url: string): void {
+	if (url === '') return
+	uni.setClipboardData({ data: url })
+}
+
+function openAuthor(): void {
+	if (authorUid.value <= 0) return
+	uni.navigateTo({ url: '/pages/author/index?uid=' + authorUid.value })
+}
+
+function openTopic(name: string): void {
+	if (name === '') return
+	uni.navigateTo({ url: '/pages/search/index?keyword=' + encodeURIComponent(name) })
+}
+
+onLoad((options) => {
+	if (options != null) {
+		if (options.type != null) type.value = `${options.type}`
+		if (options.id != null) id.value = Number(`${options.id}`)
+	}
+	load()
+})
+
+onMounted(() => {
+	const info = uni.getWindowInfo()
+	const insets: any = info.safeAreaInsets
+	safeBottom.value = insets == null ? 0 : Number(insets.bottom ?? 0)
+})
+</script>
+
+<style>
+.page {
+	flex: 1;
+	background-color: #f5f5f5;
+}
+
+.state {
+	padding-top: 90px;
+	align-items: center;
+}
+
+.state-text {
+	font-size: 13px;
+	color: #8a8a8a;
+}
+
+.content {
+	padding-bottom: 8px;
+}
+
+.cover {
+	width: 100%;
+	height: 210px;
+	background-color: #ebebeb;
+}
+
+.panel {
+	padding: 14px 14px 6px 14px;
+	background-color: #ffffff;
+}
+
+.title {
+	font-size: 21px;
+	line-height: 29px;
+	font-weight: 700;
+	color: #1d1d1f;
+}
+
+.author-row {
+	flex-direction: row;
+	align-items: center;
+	margin-top: 14px;
+}
+
+.author-left {
+	flex: 1;
+	flex-direction: row;
+	align-items: center;
+}
+
+.author-main {
+	flex: 1;
+	margin-left: 8px;
+}
+
+.author-name {
+	font-size: 14px;
+	font-weight: 600;
+	color: #1d1d1f;
+}
+
+.author-meta {
+	margin-top: 2px;
+	font-size: 11px;
+	color: #9a9a9a;
+}
+
+.follow-btn {
+	padding-left: 12px;
+	padding-right: 12px;
+	height: 28px;
+	border-radius: 14px;
+	background-color: #ff2442;
+	align-items: center;
+	justify-content: center;
+}
+
+.follow-btn.is-following {
+	background-color: #f2f2f2;
+}
+
+.follow-text {
+	font-size: 12px;
+	color: #ffffff;
+}
+
+.follow-text.is-following {
+	color: #8a8a8a;
+}
+
+.meta-row {
+	flex-direction: row;
+	align-items: center;
+	margin-top: 10px;
+}
+
+.meta-text {
+	font-size: 11px;
+	color: #9a9a9a;
+}
+
+.meta-dot {
+	margin-left: 6px;
+	margin-right: 6px;
+	font-size: 11px;
+	color: #c2c2c2;
+}
+
+.body {
+	margin-top: 14px;
+}
+
+.md-h1 {
+	margin-top: 18px;
+	margin-bottom: 8px;
+	font-size: 20px;
+	line-height: 28px;
+	font-weight: 700;
+	color: #1d1d1f;
+}
+
+.md-h2 {
+	margin-top: 16px;
+	margin-bottom: 6px;
+	font-size: 17px;
+	line-height: 25px;
+	font-weight: 700;
+	color: #1d1d1f;
+}
+
+.md-h3 {
+	margin-top: 12px;
+	margin-bottom: 4px;
+	font-size: 15px;
+	line-height: 23px;
+	font-weight: 600;
+	color: #1d1d1f;
+}
+
+.md-p {
+	margin-top: 6px;
+	font-size: 15px;
+	line-height: 27px;
+	color: #2f2f31;
+}
+
+.md-quote {
+	margin-top: 10px;
+	padding: 10px 12px;
+	border-left-width: 3px;
+	border-left-style: solid;
+	border-left-color: #e5e5e5;
+	background-color: #fafafa;
+	border-radius: 4px;
+}
+
+.md-quote-text {
+	font-size: 14px;
+	line-height: 23px;
+	color: #5a5a5a;
+}
+
+.md-list {
+	margin-top: 6px;
+}
+
+.md-list-row {
+	flex-direction: row;
+	margin-top: 4px;
+}
+
+.md-list-dot {
+	width: 18px;
+	font-size: 14px;
+	line-height: 25px;
+	color: #8a8a8a;
+}
+
+.md-list-text {
+	flex: 1;
+	font-size: 15px;
+	line-height: 25px;
+	color: #2f2f31;
+}
+
+.md-code {
+	margin-top: 10px;
+	padding: 10px;
+	background-color: #f6f6f6;
+	border-radius: 6px;
+}
+
+.md-code-text {
+	font-size: 12px;
+	line-height: 19px;
+	color: #4b4b4b;
+}
+
+.md-hr {
+	margin-top: 16px;
+	margin-bottom: 16px;
+	height: 1px;
+	background-color: #ebebeb;
+}
+
+.md-image {
+	margin-top: 10px;
+	width: 100%;
+	border-radius: 6px;
+	background-color: #f2f2f2;
+}
+
+.md-media {
+	flex-direction: row;
+	align-items: center;
+	margin-top: 10px;
+	padding: 10px;
+	background-color: #fafafa;
+	border-radius: 6px;
+}
+
+.md-media-tag {
+	font-size: 11px;
+	color: #ffffff;
+	background-color: #ff2442;
+	padding-left: 6px;
+	padding-right: 6px;
+	padding-top: 2px;
+	padding-bottom: 2px;
+	border-radius: 4px;
+}
+
+.md-media-text {
+	margin-left: 8px;
+	font-size: 12px;
+	color: #8a8a8a;
+}
+
+.moment-line {
+	margin-top: 8px;
+	font-size: 15px;
+	line-height: 26px;
+	color: #2f2f31;
+}
+
+.moment-single {
+	margin-top: 10px;
+}
+
+.moment-single-image {
+	width: 100%;
+	height: 220px;
+	border-radius: 6px;
+	background-color: #f2f2f2;
+}
+
+.moment-grid {
+	flex-direction: row;
+	flex-wrap: wrap;
+	margin-top: 10px;
+}
+
+.moment-grid-image {
+	width: 31%;
+	height: 106px;
+	margin-right: 3%;
+	margin-bottom: 6px;
+	border-radius: 4px;
+	background-color: #f2f2f2;
+}
+
+.location {
+	margin-top: 10px;
+}
+
+.location-text {
+	font-size: 11px;
+	color: #9a9a9a;
+}
+
+.chip-row {
+	flex-direction: row;
+	flex-wrap: wrap;
+	margin-top: 14px;
+}
+
+.chip {
+	margin-right: 6px;
+	margin-bottom: 6px;
+	padding-left: 10px;
+	padding-right: 10px;
+	padding-top: 4px;
+	padding-bottom: 4px;
+	border-radius: 12px;
+	background-color: #f2f2f2;
+}
+
+.chip-text {
+	font-size: 11px;
+	color: #5a5a5a;
+}
+
+.bottom-space {
+	height: 76px;
+}
+
+.action-bar {
+	position: fixed;
+	left: 0;
+	right: 0;
+	bottom: 0;
+	flex-direction: row;
+	align-items: center;
+	padding-left: 12px;
+	padding-right: 12px;
+	padding-top: 8px;
+	background-color: #ffffff;
+	border-top-width: 1px;
+	border-top-style: solid;
+	border-top-color: #ebebeb;
+	z-index: 100;
+}
+
+.comment-pill {
+	flex: 1;
+	height: 34px;
+	padding-left: 12px;
+	justify-content: center;
+	border-radius: 17px;
+	background-color: #f5f5f5;
+}
+
+.comment-pill.is-disabled {
+	background-color: #f7f7f7;
+}
+
+.comment-pill-text {
+	font-size: 12px;
+	color: #9a9a9a;
+}
+
+.action-item {
+	margin-left: 16px;
+	align-items: center;
+}
+
+.action-icon {
+	font-size: 18px;
+	line-height: 20px;
+	color: #4b4b4b;
+}
+
+.action-icon.is-liked {
+	color: #ff2442;
+}
+
+.action-icon.is-collected {
+	color: #f0a020;
+}
+
+.action-text {
+	margin-top: 2px;
+	font-size: 10px;
+	color: #8a8a8a;
+}
+
+.action-text.is-liked {
+	color: #ff2442;
+}
+
+.action-text.is-collected {
+	color: #f0a020;
+}
+
+.editor-mask {
+	position: fixed;
+	left: 0;
+	right: 0;
+	top: 0;
+	bottom: 0;
+	background-color: rgba(0, 0, 0, 0.35);
+	justify-content: flex-end;
+	z-index: 300;
+}
+
+.editor-panel {
+	background-color: #ffffff;
+	padding: 14px 14px 12px 14px;
+	border-top-left-radius: 12px;
+	border-top-right-radius: 12px;
+}
+
+.editor-head {
+	flex-direction: row;
+	align-items: center;
+	justify-content: space-between;
+}
+
+.editor-title {
+	font-size: 14px;
+	font-weight: 600;
+	color: #1d1d1f;
+}
+
+.editor-cancel {
+	font-size: 12px;
+	color: #9a9a9a;
+}
+
+.editor-input {
+	margin-top: 10px;
+	height: 96px;
+	padding: 10px;
+	font-size: 14px;
+	line-height: 20px;
+	color: #1d1d1f;
+	background-color: #f7f7f7;
+	border-radius: 8px;
+}
+
+.editor-foot {
+	flex-direction: row;
+	align-items: center;
+	justify-content: space-between;
+	margin-top: 10px;
+}
+
+.editor-count {
+	font-size: 11px;
+	color: #b0b0b0;
+}
+
+.editor-send {
+	height: 32px;
+	padding-left: 18px;
+	padding-right: 18px;
+	border-radius: 16px;
+	background-color: #ff2442;
+	align-items: center;
+	justify-content: center;
+}
+
+.editor-send-text {
+	font-size: 13px;
+	color: #ffffff;
+	font-weight: 600;
+}
+</style>

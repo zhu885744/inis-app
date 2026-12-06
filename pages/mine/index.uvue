@@ -24,7 +24,7 @@
 
 		<!-- 菜单 -->
 		<view class="menu">
-			<view class="menu-item" @click="onPending('编辑资料')">
+			<view class="menu-item" @click="goEditProfile">
 				<text class="menu-label">编辑资料</text>
 				<text class="menu-arrow">›</text>
 			</view>
@@ -32,7 +32,7 @@
 				<text class="menu-label">账号与安全</text>
 				<text class="menu-arrow">›</text>
 			</view>
-			<view class="menu-item" @click="onPending('我的主页')">
+			<view class="menu-item" @click="goMyHome">
 				<text class="menu-label">我的主页</text>
 				<text class="menu-arrow">›</text>
 			</view>
@@ -62,17 +62,18 @@
 
 <script setup>
 import { computed, ref } from 'vue'
-import { onLoad } from '@dcloudio/uni-app'
+import { onLoad, onShow } from '@dcloudio/uni-app'
 import AppTabBar from '@/components/AppTabBar.uvue'
-import { avatar, isLogin, logout, nickname, user } from '@/stores/user'
+import { avatar, checkLoginState, isLogin, logout, nickname, uid, user } from '@/stores/user'
+import { requireLogin } from '@/utils/auth'
 import { toast } from '@/utils/toast'
 import { toLogin } from '@/utils/nav'
 
 /**
  * 我的
  *
- * 基础版：资料卡 + 菜单 + 退出登录。
- * 资料编辑、账号安全、主页等页面还在迁移队列里，点击给出明确提示。
+ * 资料卡 + 菜单 + 退出登录。
+ * 编辑资料、我的主页走真实页面；账号安全与协议页暂未迁移。
  */
 const statusBarHeight = ref(0)
 
@@ -84,6 +85,21 @@ const accountText = computed<string>(() => {
 
 function goLogin(): void {
 	toLogin()
+}
+
+function goEditProfile(): void {
+	if (!requireLogin()) return
+	uni.navigateTo({ url: '/pages/profile/index' })
+}
+
+function goMyHome(): void {
+	if (!requireLogin()) return
+	const id = Number(uid.value)
+	if (id <= 0) {
+		toast('账号信息加载中，请稍后重试')
+		return
+	}
+	uni.navigateTo({ url: `/pages/author/index?uid=${id}` })
 }
 
 function onPending(name: string): void {
@@ -106,6 +122,12 @@ function onLogout(): void {
 onLoad(() => {
 	const info = uni.getWindowInfo()
 	statusBarHeight.value = Number(info.statusBarHeight ?? 0)
+})
+
+// 从编辑资料页返回时同步最新资料
+onShow(() => {
+	if (!isLogin.value) return
+	checkLoginState().catch(() => {})
 })
 </script>
 

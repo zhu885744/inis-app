@@ -37,3 +37,34 @@ export function getArticles(query: {
 export function getArticle(id: number): Promise<any> {
   return http.get<any>('/article/one', { id: id })
 }
+
+/**
+ * 发布文章（最小可用字段）
+ *
+ * 后端 allowFields：title/abstract/content/covers/tags/group/editor/remark/json/text/
+ * publish_time/status/scope/scope_integral；status 0 草稿 1 发布。
+ */
+export function createArticle(data: {
+  title: string
+  content: string
+  abstract?: string
+  covers?: string
+  status?: number
+}): Promise<any> {
+  return http.post<any>('/article/save', data, { auth: true, loading: '发布中' })
+}
+
+/** 自己文章列表（作者主页 / 我的） */
+export function getMyArticles(uid: number, page: number = 1, limit: number = 10): Promise<PageResult> {
+  return http.get<PageResult>(
+    '/article/list',
+    {
+      page: page,
+      limit: limit,
+      where: JSON.stringify({ uid: uid }),
+      order: 'create_time desc',
+      field: ARTICLE_LIST_FIELDS
+    },
+    { silent: true }
+  )
+}

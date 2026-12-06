@@ -3,11 +3,11 @@
 		<!-- 顶栏：品牌 + 搜索 + 消息 -->
 		<view class="header" :style="{ paddingTop: statusBarHeight + 'px' }">
 			<text class="brand">INIS</text>
-			<view class="search" @click="onPending('搜索')">
+			<view class="search" @click="openSearch">
 				<text class="search-icon">⌕</text>
 				<text class="search-text">搜索笔记、用户</text>
 			</view>
-			<view class="header-btn" @click="onPending('消息')">
+			<view class="header-btn" @click="openMessage">
 				<text class="header-btn-icon">✉</text>
 			</view>
 		</view>
@@ -36,10 +36,10 @@
 
 		<view v-else class="columns">
 			<view class="column">
-				<NoteCard v-for="note in left" :key="note.key" :note="note" @tap="openNote"></NoteCard>
+				<NoteCard v-for="note in left" :key="note.key" :note="note" @open="openNote"></NoteCard>
 			</view>
 			<view class="column column-right">
-				<NoteCard v-for="note in right" :key="note.key" :note="note" @tap="openNote"></NoteCard>
+				<NoteCard v-for="note in right" :key="note.key" :note="note" @open="openNote"></NoteCard>
 			</view>
 		</view>
 
@@ -62,7 +62,10 @@ import AppTabBar from '@/components/AppTabBar.uvue'
 import NoteCard from '@/components/NoteCard.uvue'
 import { getArticles } from '@/api/article'
 import { getMoments } from '@/api/moments'
+import { getFeed } from '@/api/feed'
 import { articleToNote, momentToNote } from '@/utils/note'
+import { isLogin } from '@/stores/user'
+import { toLogin } from '@/utils/nav'
 import { toast } from '@/utils/toast'
 
 /**
@@ -142,32 +145,39 @@ async function load(reset: boolean): Promise<void> {
 
 	const nextPage = pageNo + 1
 	try {
-		const results = await Promise.all([
-			getArticles({ page: nextPage, limit: PAGE_SIZE }).catch(() => null),
-			getMoments({ page: nextPage, limit: PAGE_SIZE }).catch(() => null)
-		])
-
-		const articleResult: any = results[0]
-		const momentResult: any = results[1]
-
 		const list: any[] = []
-		if (articleResult != null && articleResult.data != null) {
-			const rows = articleResult.data as any[]
-			for (let i = 0; i < rows.length; i++) list.push(articleToNote(rows[i]))
-		}
-		if (momentResult != null && momentResult.data != null) {
-			const rows = momentResult.data as any[]
+
+		if (feed.value === 'follow') {
+			// 关注流只有动态（feed/all?type=follow），未登录时后端会拒绝
+			const result: any = await getFeed('follow', nextPage, PAGE_SIZE).catch(() => null)
+			const rows: any[] = result == null || result.data == null ? [] : result.data
 			for (let i = 0; i < rows.length; i++) list.push(momentToNote(rows[i]))
+			if (rows.length === 0 || rows.length < PAGE_SIZE) finished.value = true
+		} else {
+			const results = await Promise.all([
+				getArticles({ page: nextPage, limit: PAGE_SIZE }).catch(() => null),
+				getMoments({ page: nextPage, limit: PAGE_SIZE }).catch(() => null)
+			])
+
+			const articleResult: any = results[0]
+			const momentResult: any = results[1]
+
+			if (articleResult != null && articleResult.data != null) {
+				const rows = articleResult.data as any[]
+				for (let i = 0; i < rows.length; i++) list.push(articleToNote(rows[i]))
+			}
+			if (momentResult != null && momentResult.data != null) {
+				const rows = momentResult.data as any[]
+				for (let i = 0; i < rows.length; i++) list.push(momentToNote(rows[i]))
+			}
+			if (list.length < PAGE_SIZE) finished.value = true
 		}
 
 		list.sort((a: any, b: any) => Number(b.createTime) - Number(a.createTime))
 
-		if (list.length === 0) {
-			finished.value = true
-		} else {
+		if (list.length > 0) {
 			pageNo = nextPage
 			appendNotes(list)
-			if (list.length < PAGE_SIZE) finished.value = true
 		}
 	} catch (e) {
 		toast('加载失败，请稍后重试')
@@ -179,21 +189,29 @@ async function load(reset: boolean): Promise<void> {
 }
 
 function switchFeed(key: string): void {
-	if (key === 'follow') {
-		toast('关注流正在迁移中')
+	if (feed.value === key) return
+
+	if (key === 'follow' && !isLogin.value) {
+		toast('登录后查看关注的人')
+		toLogin()
 		return
 	}
-	if (feed.value === key) return
+
 	feed.value = key
 	load(true)
 }
 
 function openNote(note: any): void {
-	toast('内容详情页正在迁移中')
+	if (note == null || Number(note.id ?? 0) <= 0) return
+	uni.navigateTo({ url: '/pages/detail/index?type=' + note.type + '&id=' + note.id })
 }
 
-function onPending(name: string): void {
-	toast(`${name}正在迁移中`)
+function openSearch(): void {
+	uni.navigateTo({ url: '/pages/search/index' })
+}
+
+function openMessage(): void {
+	uni.navigateTo({ url: '/pages/message/index' })
 }
 
 onLoad(() => {

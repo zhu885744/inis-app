@@ -1,0 +1,224 @@
+<template>
+	<view class="page">
+		<PageNav title="编辑资料"></PageNav>
+
+		<view v-if="!isLogin" class="state">
+			<text class="state-text">登录后才能编辑资料</text>
+			<view class="login-btn" @click="goLogin">
+				<text class="login-btn-text">去登录</text>
+			</view>
+		</view>
+
+		<view v-else class="content">
+			<view class="avatar-row" @click="pickAvatar">
+				<UserAvatar :src="avatar" :name="nickname" :size="72"></UserAvatar>
+				<view class="avatar-main">
+					<text class="avatar-title">头像</text>
+					<text class="avatar-tip">{{ uploading ? '上传中…' : '点击更换头像' }}</text>
+				</view>
+			</view>
+
+			<view class="field">
+				<text class="field-label">昵称</text>
+				<input class="field-input" v-model="nickname" type="text" :maxlength="20" placeholder="给自己取个名字" />
+			</view>
+
+			<view class="field field-area">
+				<text class="field-label">简介</text>
+				<textarea class="field-textarea" v-model="description" :maxlength="120" placeholder="介绍一下自己" />
+			</view>
+
+			<view class="submit" :style="{ opacity: saving ? 0.6 : 1 }" @click="save">
+				<text class="submit-text">{{ saving ? '保存中…' : '保存' }}</text>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup>
+import { ref } from 'vue'
+import PageNav from '@/components/PageNav.uvue'
+import UserAvatar from '@/components/UserAvatar.uvue'
+import { updateUser } from '@/api/users'
+import { pickAndUploadImages } from '@/api/attachment'
+import { avatar as storeAvatar, isLogin, nickname as storeNickname, updateLocalUser, user } from '@/stores/user'
+import { backOrHome, toLogin } from '@/utils/nav'
+import { toast } from '@/utils/toast'
+
+/**
+ * 编辑资料
+ *
+ * 只改昵称 / 简介 / 头像这三个基础字段；邮箱、手机号、账号安全留在「账号与安全」。
+ */
+const nickname = ref(`${storeNickname.value}`)
+const description = ref('')
+const avatar = ref(`${storeAvatar.value}`)
+const saving = ref(false)
+const uploading = ref(false)
+
+function goLogin(): void {
+	toLogin()
+}
+
+function initFromStore(): void {
+	const info: any = user.value
+	if (info == null) return
+	nickname.value = info.nickname == null ? '' : `${info.nickname}`
+	description.value = info.description == null ? '' : `${info.description}`
+	avatar.value = info.avatar == null ? '' : `${info.avatar}`
+}
+
+async function pickAvatar(): Promise<void> {
+	if (uploading.value) return
+	uploading.value = true
+	const urls: string[] = []
+	const failed = await pickAndUploadImages(1, urls)
+	uploading.value = false
+	if (urls.length > 0) avatar.value = urls[0]
+	else if (failed > 0) toast('头像上传失败')
+}
+
+async function save(): Promise<void> {
+	if (saving.value) return
+
+	const name = nickname.value.trim()
+	if (name === '') {
+		toast('昵称不能为空')
+		return
+	}
+
+	saving.value = true
+	try {
+		await updateUser({
+			nickname: name,
+			description: description.value.trim(),
+			avatar: avatar.value
+		})
+
+		updateLocalUser({
+			nickname: name,
+			description: description.value.trim(),
+			avatar: avatar.value
+		})
+
+		toast('已保存', 'success')
+		setTimeout(() => {
+			backOrHome()
+		}, 400)
+	} catch (e) {
+		// 错误提示由请求层给出
+	} finally {
+		saving.value = false
+	}
+}
+
+initFromStore()
+</script>
+
+<style>
+.page {
+	flex: 1;
+	background-color: #f5f5f5;
+}
+
+.state {
+	padding-top: 100px;
+	align-items: center;
+}
+
+.state-text {
+	font-size: 13px;
+	color: #8a8a8a;
+}
+
+.login-btn {
+	margin-top: 16px;
+	height: 34px;
+	padding-left: 22px;
+	padding-right: 22px;
+	border-radius: 17px;
+	background-color: #ff2442;
+	align-items: center;
+	justify-content: center;
+}
+
+.login-btn-text {
+	font-size: 13px;
+	color: #ffffff;
+	font-weight: 600;
+}
+
+.content {
+	margin-top: 10px;
+	padding: 16px;
+	background-color: #ffffff;
+}
+
+.avatar-row {
+	flex-direction: row;
+	align-items: center;
+}
+
+.avatar-main {
+	margin-left: 12px;
+}
+
+.avatar-title {
+	font-size: 14px;
+	font-weight: 600;
+	color: #1d1d1f;
+}
+
+.avatar-tip {
+	margin-top: 4px;
+	font-size: 11px;
+	color: #9a9a9a;
+}
+
+.field {
+	margin-top: 20px;
+	padding-bottom: 6px;
+	border-bottom-width: 1px;
+	border-bottom-style: solid;
+	border-bottom-color: #f0f0f0;
+}
+
+.field-area {
+	padding-bottom: 0;
+}
+
+.field-label {
+	font-size: 11px;
+	color: #8a8a8a;
+}
+
+.field-input {
+	margin-top: 4px;
+	height: 34px;
+	font-size: 15px;
+	color: #1d1d1f;
+}
+
+.field-textarea {
+	margin-top: 6px;
+	height: 72px;
+	font-size: 14px;
+	line-height: 21px;
+	color: #1d1d1f;
+}
+
+.submit {
+	margin-top: 30px;
+	height: 44px;
+	border-radius: 22px;
+	background-color: #ff2442;
+	align-items: center;
+	justify-content: center;
+}
+
+.submit-text {
+	font-size: 15px;
+	font-weight: 600;
+	color: #ffffff;
+}
+</style>

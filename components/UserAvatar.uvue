@@ -1,0 +1,66 @@
+<template>
+	<view class="avatar" :style="boxStyle">
+		<image v-if="url !== ''" class="avatar-image" :src="url" mode="aspectFill" :style="boxStyle" />
+		<text v-else class="avatar-initial" :style="initialStyle">{{ initial }}</text>
+	</view>
+</template>
+
+<script setup>
+import { computed } from 'vue'
+import { mediaUrl } from '@/utils/url'
+
+/**
+ * 圆形头像
+ *
+ * 没有头像时显示昵称首字，避免列表里出现空白方块。
+ */
+const props = defineProps({
+	src: {
+		type: String,
+		default: ''
+	},
+	name: {
+		type: String,
+		default: ''
+	},
+	size: {
+		type: Number,
+		default: 40
+	}
+})
+
+const url = computed<string>(() => mediaUrl(props.src))
+
+const boxStyle = computed<any>(() => ({
+	width: props.size + 'px',
+	height: props.size + 'px',
+	borderRadius: props.size / 2 + 'px'
+}))
+
+const initialStyle = computed<any>(() => ({
+	fontSize: Math.round(props.size * 0.42) + 'px'
+}))
+
+const initial = computed<string>(() => {
+	const value = `${props.name}`.trim()
+	return value === '' ? '?' : value.substring(0, 1)
+})
+</script>
+
+<style>
+.avatar {
+	background-color: #f2f2f2;
+	align-items: center;
+	justify-content: center;
+	overflow: hidden;
+}
+
+.avatar-image {
+	background-color: #f2f2f2;
+}
+
+.avatar-initial {
+	color: #8a8a8a;
+	font-weight: 600;
+}
+</style>

@@ -25,8 +25,8 @@
 			</view>
 
 			<view class="links">
-				<text class="link" @click="onPending('注册')">注册账号</text>
-				<text class="link" @click="onPending('找回密码')">忘记密码</text>
+				<text class="link" @click="goRegister">注册账号</text>
+				<text class="link" @click="goReset">忘记密码</text>
 			</view>
 		</view>
 	</view>
@@ -42,7 +42,7 @@ import { backOrHome } from '@/utils/nav'
 /**
  * 登录（账号密码）
  *
- * 验证码登录、注册、找回密码还在迁移队列里，入口保留但先提示。
+ * 注册、找回密码走独立页面；验证码登录暂未迁移。
  */
 const statusBarHeight = ref(0)
 const account = ref('')
@@ -53,8 +53,12 @@ function back(): void {
 	backOrHome()
 }
 
-function onPending(name: string): void {
-	toast(`${name}功能正在迁移中`)
+function goRegister(): void {
+	uni.navigateTo({ url: '/pages/register/index' })
+}
+
+function goReset(): void {
+	uni.navigateTo({ url: '/pages/reset-password/index' })
 }
 
 async function onSubmit(): Promise<void> {

@@ -1,0 +1,389 @@
+<template>
+	<view class="page">
+		<!-- 搜索头 -->
+		<view class="header" :style="{ paddingTop: statusBarHeight + 'px' }">
+			<view class="back" @click="back">
+				<text class="back-icon">‹</text>
+			</view>
+			<view class="search-box">
+				<text class="search-icon">⌕</text>
+				<input
+					class="search-input"
+					v-model="keyword"
+					type="text"
+					confirm-type="search"
+					placeholder="搜索文章、动态、用户"
+					@confirm="doSearch"
+				/>
+			</view>
+			<view class="search-btn" @click="doSearch">
+				<text class="search-btn-text">搜索</text>
+			</view>
+		</view>
+
+		<!-- 结果分类 -->
+		<view class="tabs">
+			<view class="tab" @click="switchTab('article')">
+				<text class="tab-text" :class="{ 'is-active': tab === 'article' }">文章</text>
+				<view v-if="tab === 'article'" class="tab-line"></view>
+			</view>
+			<view class="tab" @click="switchTab('moment')">
+				<text class="tab-text" :class="{ 'is-active': tab === 'moment' }">动态</text>
+				<view v-if="tab === 'moment'" class="tab-line"></view>
+			</view>
+			<view class="tab" @click="switchTab('user')">
+				<text class="tab-text" :class="{ 'is-active': tab === 'user' }">用户</text>
+				<view v-if="tab === 'user'" class="tab-line"></view>
+			</view>
+		</view>
+
+		<view v-if="!searched" class="state">
+			<text class="state-text">输入关键词，搜索文章、动态和用户</text>
+		</view>
+
+		<view v-else-if="loading && list.length === 0" class="state">
+			<text class="state-text">搜索中…</text>
+		</view>
+
+		<view v-else-if="list.length === 0" class="state">
+			<text class="state-text">没有找到「{{ submitted }}」相关内容</text>
+		</view>
+
+		<view v-else class="results">
+			<view v-for="item in list" :key="item.key" class="row" @click="openItem(item)">
+				<template v-if="tab === 'user'">
+					<UserAvatar :src="item.avatar" :name="item.title" :size="44"></UserAvatar>
+					<view class="row-main">
+						<text class="row-title ellipsis">{{ item.title }}</text>
+						<text class="row-desc">{{ item.desc }}</text>
+					</view>
+				</template>
+				<template v-else>
+					<image v-if="item.cover !== ''" class="row-cover" :src="item.cover" mode="aspectFill" />
+					<view class="row-main">
+						<text class="row-title">{{ item.title }}</text>
+						<text class="row-desc">{{ item.desc }}</text>
+					</view>
+				</template>
+			</view>
+
+			<view class="load-more" @click="loadMore">
+				<text class="load-more-text">{{ loading ? '搜索中…' : finished ? '没有更多了' : '加载更多' }}</text>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup>
+import { ref } from 'vue'
+import { onLoad, onReachBottom } from '@dcloudio/uni-app'
+import UserAvatar from '@/components/UserAvatar.uvue'
+import { searchArticles, searchMoments, searchUsers } from '@/api/search'
+import { stripHtml, formatTime, parseImageList } from '@/utils/helper'
+import { plainText } from '@/utils/markdown'
+import { mediaUrl } from '@/utils/url'
+import { toast } from '@/utils/toast'
+
+/**
+ * 搜索
+ *
+ * 路由参数：keyword（可选，从话题 / 标签进入时带过来）
+ * 三个分类分别走 search/article、search/moments、search/users，
+ * 命中词会被后端包成 <mark>，展示前统一去标签。
+ */
+const statusBarHeight = ref(0)
+const keyword = ref('')
+const submitted = ref('')
+const searched = ref(false)
+const tab = ref('article')
+
+const list = ref<any[]>([])
+const loading = ref(false)
+const finished = ref(false)
+const pageNo = ref(0)
+
+function back(): void {
+	const pages = getCurrentPages()
+	if (pages.length > 1) uni.navigateBack({ delta: 1 })
+	else uni.reLaunch({ url: '/pages/index/index' })
+}
+
+function normalizeArticle(item: any): any {
+	const images = parseImageList(item.covers)
+	const title = item.title == null || `${item.title}` === '' ? '无标题' : stripHtml(item.title)
+	const abstract = item.abstract == null || `${item.abstract}` === '' ? item.snippet : item.abstract
+	return {
+		key: 'article-' + item.id,
+		id: Number(item.id ?? 0),
+		type: 'article',
+		title: title,
+		desc: plainText(abstract).substring(0, 80),
+		cover: images.length > 0 ? mediaUrl(images[0]) : ''
+	}
+}
+
+function normalizeMoment(item: any): any {
+	const images = parseImageList(item.images)
+	const text = plainText(item.content)
+	return {
+		key: 'moment-' + item.id,
+		id: Number(item.id ?? 0),
+		type: 'moment',
+		title: text.substring(0, 40),
+		desc: formatTime(item.create_time),
+		cover: images.length > 0 ? mediaUrl(images[0]) : ''
+	}
+}
+
+function normalizeUser(item: any): any {
+	const name = item.nickname == null || `${item.nickname}` === '' ? '用户' : stripHtml(item.nickname)
+	const desc = item.description == null ? '' : stripHtml(item.description)
+	return {
+		key: 'user-' + item.id,
+		id: Number(item.id ?? 0),
+		type: 'user',
+		title: name,
+		desc: desc === '' ? '这个人很懒，什么都没写' : desc,
+		avatar: item.avatar == null ? '' : `${item.avatar}`,
+		cover: ''
+	}
+}
+
+async function doSearch(): Promise<void> {
+	const word = keyword.value.trim()
+	if (word === '') {
+		toast('请输入搜索关键词')
+		return
+	}
+	submitted.value = word
+	searched.value = true
+	await load(true)
+}
+
+async function load(reset: boolean): Promise<void> {
+	if (loading.value) return
+	if (!reset && finished.value) return
+	if (submitted.value === '') return
+
+	loading.value = true
+	const nextPage = reset ? 1 : pageNo.value + 1
+
+	try {
+		const result: any = tab.value === 'article'
+			? await searchArticles(submitted.value, nextPage, 10)
+			: tab.value === 'moment'
+				? await searchMoments(submitted.value, nextPage, 10)
+				: await searchUsers(submitted.value, nextPage, 10)
+
+		const rows: any[] = result == null || result.data == null ? [] : result.data
+		const mapped: any[] = []
+		for (let i = 0; i < rows.length; i++) {
+			if (tab.value === 'article') mapped.push(normalizeArticle(rows[i]))
+			else if (tab.value === 'moment') mapped.push(normalizeMoment(rows[i]))
+			else mapped.push(normalizeUser(rows[i]))
+		}
+
+		list.value = reset ? mapped : list.value.concat(mapped)
+		pageNo.value = nextPage
+		finished.value = rows.length < 10
+	} catch (e) {
+		finished.value = true
+	} finally {
+		loading.value = false
+	}
+}
+
+function switchTab(key: string): void {
+	if (tab.value === key) return
+	tab.value = key
+	list.value = []
+	pageNo.value = 0
+	finished.value = false
+	if (searched.value) load(true)
+}
+
+function loadMore(): void {
+	if (finished.value || loading.value) return
+	load(false)
+}
+
+function openItem(item: any): void {
+	if (item.type === 'user') {
+		uni.navigateTo({ url: '/pages/author/index?uid=' + item.id })
+		return
+	}
+	uni.navigateTo({ url: '/pages/detail/index?type=' + item.type + '&id=' + item.id })
+}
+
+onLoad((options) => {
+	const info = uni.getWindowInfo()
+	statusBarHeight.value = Number(info.statusBarHeight ?? 0)
+
+	if (options != null && options.keyword != null) {
+		const value = decodeURIComponent(`${options.keyword}`)
+		keyword.value = value
+		submitted.value = value
+		searched.value = true
+		load(true)
+	}
+})
+
+onReachBottom(() => {
+	loadMore()
+})
+</script>
+
+<style>
+.page {
+	flex: 1;
+	background-color: #f5f5f5;
+}
+
+.header {
+	flex-direction: row;
+	align-items: center;
+	padding-left: 4px;
+	padding-right: 12px;
+	padding-bottom: 8px;
+	background-color: #ffffff;
+}
+
+.back {
+	width: 34px;
+	height: 34px;
+	align-items: center;
+	justify-content: center;
+}
+
+.back-icon {
+	font-size: 24px;
+	color: #1d1d1f;
+}
+
+.search-box {
+	flex: 1;
+	flex-direction: row;
+	align-items: center;
+	height: 32px;
+	padding-left: 10px;
+	padding-right: 10px;
+	border-radius: 16px;
+	background-color: #f2f2f2;
+}
+
+.search-icon {
+	font-size: 14px;
+	color: #8a8a8a;
+	margin-right: 4px;
+}
+
+.search-input {
+	flex: 1;
+	height: 32px;
+	font-size: 13px;
+	color: #1d1d1f;
+}
+
+.search-btn {
+	padding-left: 10px;
+}
+
+.search-btn-text {
+	font-size: 13px;
+	color: #ff2442;
+	font-weight: 600;
+}
+
+.tabs {
+	flex-direction: row;
+	padding-left: 16px;
+	background-color: #ffffff;
+	border-top-width: 1px;
+	border-top-style: solid;
+	border-top-color: #f4f4f4;
+}
+
+.tab {
+	align-items: center;
+	margin-right: 24px;
+	padding-top: 10px;
+	padding-bottom: 8px;
+}
+
+.tab-text {
+	font-size: 14px;
+	color: #8a8a8a;
+}
+
+.tab-text.is-active {
+	font-weight: 700;
+	color: #1d1d1f;
+}
+
+.tab-line {
+	margin-top: 4px;
+	width: 16px;
+	height: 2px;
+	border-radius: 1px;
+	background-color: #ff2442;
+}
+
+.state {
+	padding-top: 70px;
+	align-items: center;
+}
+
+.state-text {
+	font-size: 12px;
+	color: #9a9a9a;
+}
+
+.results {
+	margin-top: 8px;
+	background-color: #ffffff;
+}
+
+.row {
+	flex-direction: row;
+	padding: 12px 14px;
+	border-bottom-width: 1px;
+	border-bottom-style: solid;
+	border-bottom-color: #f4f4f4;
+}
+
+.row-cover {
+	width: 70px;
+	height: 70px;
+	border-radius: 6px;
+	background-color: #f2f2f2;
+}
+
+.row-main {
+	flex: 1;
+	margin-left: 10px;
+}
+
+.row-title {
+	font-size: 14px;
+	line-height: 20px;
+	color: #1d1d1f;
+}
+
+.row-desc {
+	margin-top: 6px;
+	font-size: 12px;
+	line-height: 18px;
+	color: #8a8a8a;
+}
+
+.load-more {
+	padding-top: 14px;
+	padding-bottom: 20px;
+	align-items: center;
+}
+
+.load-more-text {
+	font-size: 12px;
+	color: #9a9a9a;
+}
+</style>

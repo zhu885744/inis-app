@@ -1,0 +1,346 @@
+<template>
+	<view class="page">
+		<PageNav title="写文章"></PageNav>
+
+		<view v-if="!isLogin" class="state">
+			<text class="state-text">登录后才能发布文章</text>
+			<view class="login-btn" @click="goLogin">
+				<text class="login-btn-text">去登录</text>
+			</view>
+		</view>
+
+		<view v-else class="content">
+			<input class="title-input" v-model="title" type="text" :maxlength="50" placeholder="输入标题" />
+
+			<view class="cover-row">
+				<view v-if="cover !== ''" class="cover-box">
+					<image class="cover-image" :src="cover" mode="aspectFill" @click="previewCover" />
+					<view class="cover-del" @click="removeCover">
+						<text class="cover-del-text">×</text>
+					</view>
+				</view>
+				<view v-else class="cover-add" @click="pickCover">
+					<text class="cover-add-icon">＋</text>
+					<text class="cover-add-text">{{ uploading ? '上传中…' : '添加封面' }}</text>
+				</view>
+
+				<view class="cover-tip-box">
+					<text class="cover-tip">封面可选，建议横图；正文支持 Markdown（标题、列表、图片、代码块）。</text>
+				</view>
+			</view>
+
+			<textarea
+				class="abstract-input"
+				v-model="abstractText"
+				placeholder="摘要（可选），不填会自动截取正文"
+				:maxlength="200"
+			/>
+
+			<textarea
+				class="content-input"
+				v-model="content"
+				placeholder="开始写正文…"
+				:maxlength="200000"
+			/>
+
+			<view class="foot">
+				<text class="foot-count">{{ content.length }} 字</text>
+				<text class="foot-tip">发布后可在网页端继续编辑</text>
+			</view>
+
+			<view class="actions">
+				<view class="action-ghost" @click="submit(0)">
+					<text class="action-ghost-text">{{ submitting ? '提交中…' : '存草稿' }}</text>
+				</view>
+				<view class="action-primary" @click="submit(1)">
+					<text class="action-primary-text">{{ submitting ? '发布中…' : '发布文章' }}</text>
+				</view>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup>
+import { ref } from 'vue'
+import PageNav from '@/components/PageNav.uvue'
+import { createArticle } from '@/api/article'
+import { pickAndUploadImages } from '@/api/attachment'
+import { isLogin } from '@/stores/user'
+import { toLogin } from '@/utils/nav'
+import { toast } from '@/utils/toast'
+
+/**
+ * 写文章
+ *
+ * App 端只做最小可用的长文编辑：标题 + 可选封面 + 摘要 + Markdown 正文。
+ * 复杂排版（表格、媒体库、发布设置）仍建议在网页编辑器里完成。
+ */
+const title = ref('')
+const cover = ref('')
+const abstractText = ref('')
+const content = ref('')
+const uploading = ref(false)
+const submitting = ref(false)
+
+function goLogin(): void {
+	toLogin()
+}
+
+async function pickCover(): Promise<void> {
+	if (uploading.value) return
+	uploading.value = true
+	const urls: string[] = []
+	const failed = await pickAndUploadImages(1, urls)
+	uploading.value = false
+	if (urls.length > 0) cover.value = urls[0]
+	else if (failed > 0) toast('封面上传失败')
+}
+
+function removeCover(): void {
+	cover.value = ''
+}
+
+function previewCover(): void {
+	if (cover.value === '') return
+	uni.previewImage({ urls: [cover.value], current: cover.value })
+}
+
+async function submit(status: number): Promise<void> {
+	if (submitting.value) return
+
+	const name = title.value.trim()
+	const text = content.value.trim()
+	if (name === '') {
+		toast('请输入标题')
+		return
+	}
+	if (text === '') {
+		toast('请输入正文')
+		return
+	}
+	if (uploading.value) {
+		toast('封面还在上传，请稍候')
+		return
+	}
+
+	submitting.value = true
+	try {
+		const result: any = await createArticle({
+			title: name,
+			abstract: abstractText.value.trim(),
+			content: text,
+			covers: cover.value,
+			status: status
+		})
+
+		if (status === 0) {
+			toast('已存为草稿', 'success')
+			setTimeout(() => uni.navigateBack({ delta: 1 }), 500)
+			return
+		}
+
+		const id = result == null ? 0 : Number(result.id ?? 0)
+		if (Number(result == null ? 1 : result.audit ?? 1) === 0) {
+			toast('已提交，审核通过后展示')
+		} else {
+			toast('发布成功', 'success')
+		}
+
+		if (id > 0) {
+			setTimeout(() => {
+				uni.redirectTo({ url: '/pages/detail/index?type=article&id=' + id })
+			}, 500)
+		} else {
+			setTimeout(() => uni.navigateBack({ delta: 1 }), 500)
+		}
+	} catch (e) {
+		// 错误提示由请求层给出
+	} finally {
+		submitting.value = false
+	}
+}
+</script>
+
+<style>
+.page {
+	flex: 1;
+	background-color: #ffffff;
+}
+
+.state {
+	padding-top: 100px;
+	align-items: center;
+}
+
+.state-text {
+	font-size: 13px;
+	color: #8a8a8a;
+}
+
+.login-btn {
+	margin-top: 16px;
+	height: 34px;
+	padding-left: 22px;
+	padding-right: 22px;
+	border-radius: 17px;
+	background-color: #ff2442;
+	align-items: center;
+	justify-content: center;
+}
+
+.login-btn-text {
+	font-size: 13px;
+	color: #ffffff;
+	font-weight: 600;
+}
+
+.content {
+	padding: 8px 16px 30px 16px;
+}
+
+.title-input {
+	height: 44px;
+	font-size: 20px;
+	font-weight: 700;
+	color: #1d1d1f;
+}
+
+.cover-row {
+	flex-direction: row;
+	margin-top: 6px;
+}
+
+.cover-box {
+	position: relative;
+	width: 96px;
+	height: 64px;
+}
+
+.cover-image {
+	width: 96px;
+	height: 64px;
+	border-radius: 6px;
+	background-color: #f2f2f2;
+}
+
+.cover-del {
+	position: absolute;
+	top: 4px;
+	right: 4px;
+	width: 18px;
+	height: 18px;
+	border-radius: 9px;
+	background-color: rgba(0, 0, 0, 0.55);
+	align-items: center;
+	justify-content: center;
+}
+
+.cover-del-text {
+	font-size: 12px;
+	line-height: 13px;
+	color: #ffffff;
+}
+
+.cover-add {
+	width: 96px;
+	height: 64px;
+	border-radius: 6px;
+	background-color: #f7f7f7;
+	align-items: center;
+	justify-content: center;
+}
+
+.cover-add-icon {
+	font-size: 18px;
+	color: #c2c2c2;
+}
+
+.cover-add-text {
+	margin-top: 2px;
+	font-size: 10px;
+	color: #b0b0b0;
+}
+
+.cover-tip-box {
+	flex: 1;
+	margin-left: 10px;
+	justify-content: center;
+}
+
+.cover-tip {
+	font-size: 11px;
+	line-height: 17px;
+	color: #b0b0b0;
+}
+
+.abstract-input {
+	margin-top: 12px;
+	height: 54px;
+	padding: 8px 10px;
+	font-size: 13px;
+	line-height: 19px;
+	color: #4b4b4b;
+	background-color: #f7f7f7;
+	border-radius: 6px;
+}
+
+.content-input {
+	margin-top: 12px;
+	min-height: 320px;
+	font-size: 15px;
+	line-height: 26px;
+	color: #1d1d1f;
+}
+
+.foot {
+	flex-direction: row;
+	align-items: center;
+	justify-content: space-between;
+	margin-top: 6px;
+}
+
+.foot-count {
+	font-size: 11px;
+	color: #b0b0b0;
+}
+
+.foot-tip {
+	font-size: 11px;
+	color: #b0b0b0;
+}
+
+.actions {
+	flex-direction: row;
+	margin-top: 16px;
+}
+
+.action-ghost {
+	flex: 1;
+	height: 42px;
+	margin-right: 8px;
+	border-radius: 21px;
+	background-color: #f5f5f5;
+	align-items: center;
+	justify-content: center;
+}
+
+.action-ghost-text {
+	font-size: 14px;
+	color: #4b4b4b;
+}
+
+.action-primary {
+	flex: 2;
+	height: 42px;
+	border-radius: 21px;
+	background-color: #ff2442;
+	align-items: center;
+	justify-content: center;
+}
+
+.action-primary-text {
+	font-size: 14px;
+	font-weight: 600;
+	color: #ffffff;
+}
+</style>

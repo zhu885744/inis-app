@@ -1,0 +1,333 @@
+<template>
+	<view class="page">
+		<view class="header" :style="{ paddingTop: statusBarHeight + 'px' }">
+			<text class="header-title">消息</text>
+			<view class="header-action" @click="markAllRead">
+				<text class="header-action-text">{{ unread > 0 ? '全部已读' : '' }}</text>
+			</view>
+		</view>
+
+		<view v-if="!isLogin" class="state">
+			<text class="state-text">登录后查看消息通知</text>
+			<view class="login-btn" @click="goLogin">
+				<text class="login-btn-text">去登录</text>
+			</view>
+		</view>
+
+		<view v-else-if="loading && list.length === 0" class="state">
+			<text class="state-text">加载中…</text>
+		</view>
+
+		<view v-else-if="list.length === 0" class="state">
+			<text class="state-text">还没有消息</text>
+		</view>
+
+		<view v-else class="list">
+			<view v-for="item in list" :key="item.id" class="row" @click="openItem(item)">
+				<UserAvatar :src="item.avatar" :name="item.fromName" :size="40"></UserAvatar>
+				<view class="row-main">
+					<view class="row-top">
+						<text class="row-title ellipsis">{{ item.title }}</text>
+						<text class="row-time">{{ item.timeText }}</text>
+					</view>
+					<text class="row-content" :class="{ 'is-unread': !item.isRead }">{{ item.content }}</text>
+				</view>
+				<view v-if="!item.isRead" class="dot"></view>
+			</view>
+
+			<view class="load-more" @click="loadMore">
+				<text class="load-more-text">{{ loading ? '加载中…' : finished ? '没有更多了' : '加载更多' }}</text>
+			</view>
+		</view>
+
+		<view class="tabbar-space"></view>
+		<AppTabBar current="message"></AppTabBar>
+	</view>
+</template>
+
+<script setup>
+import { onMounted, ref } from 'vue'
+import { onLoad, onPullDownRefresh, onReachBottom, onShow } from '@dcloudio/uni-app'
+import AppTabBar from '@/components/AppTabBar.uvue'
+import UserAvatar from '@/components/UserAvatar.uvue'
+import { getUnreadCount, listNotifications, readAllNotifications, readNotification } from '@/api/notification'
+import { isLogin } from '@/stores/user'
+import { toLogin } from '@/utils/nav'
+import { formatTime } from '@/utils/helper'
+import { toast } from '@/utils/toast'
+
+/**
+ * 消息通知
+ *
+ * 没有 WebSocket 推送：进页面拉列表 + 未读数，点开一条按需标已读。
+ * 通知里的 bind_type 只处理 article / moments，其余（page 等）停留在列表。
+ */
+const TYPE_TEXT: any = {
+	comment: '评论',
+	like: '点赞',
+	collect: '收藏',
+	follow: '关注',
+	system: '系统'
+}
+
+const statusBarHeight = ref(0)
+const list = ref<any[]>([])
+const unread = ref(0)
+const loading = ref(false)
+const finished = ref(false)
+const pageNo = ref(0)
+
+function normalize(item: any): any {
+	const fromUser = item.result == null || item.result.from_user == null ? null : item.result.from_user
+	const fromName = fromUser == null || fromUser.nickname == null ? '系统消息' : `${fromUser.nickname}`
+	const avatar = fromUser == null || fromUser.avatar == null ? '' : `${fromUser.avatar}`
+	const typeText = TYPE_TEXT[`${item.type}`] == null ? '通知' : `${TYPE_TEXT[`${item.type}`]}`
+	const title = item.title == null || `${item.title}` === '' ? typeText : `${item.title}`
+	const content = item.content == null ? '' : `${item.content}`
+
+	return {
+		id: Number(item.id ?? 0),
+		type: `${item.type}`,
+		bindId: Number(item.bind_id ?? 0),
+		bindType: item.bind_type == null ? '' : `${item.bind_type}`,
+		title: title,
+		content: content,
+		fromName: fromName,
+		avatar: avatar,
+		isRead: Number(item.is_read ?? 0) === 1,
+		timeText: formatTime(item.create_time)
+	}
+}
+
+async function load(reset: boolean): Promise<void> {
+	if (!isLogin.value) return
+	if (loading.value) return
+	if (!reset && finished.value) return
+
+	loading.value = true
+	const nextPage = reset ? 1 : pageNo.value + 1
+
+	try {
+		const result: any = await listNotifications(nextPage, 15)
+		const rows: any[] = result == null || result.data == null ? [] : result.data
+		const mapped: any[] = []
+		for (let i = 0; i < rows.length; i++) mapped.push(normalize(rows[i]))
+
+		list.value = reset ? mapped : list.value.concat(mapped)
+		pageNo.value = nextPage
+		finished.value = rows.length < 15
+		refreshUnread()
+	} catch (e) {
+		finished.value = true
+	} finally {
+		loading.value = false
+	}
+}
+
+async function refreshUnread(): Promise<void> {
+	try {
+		const result: any = await getUnreadCount()
+		unread.value = result == null ? 0 : Number(result.count ?? 0)
+	} catch (e) {
+		unread.value = 0
+	}
+}
+
+function loadMore(): void {
+	if (finished.value || loading.value) return
+	load(false)
+}
+
+async function openItem(item: any): Promise<void> {
+	if (!item.isRead) {
+		item.isRead = true
+		unread.value = Math.max(0, unread.value - 1)
+		readNotification(item.id).catch(() => null)
+	}
+
+	if (item.bindId > 0 && item.bindType === 'article') {
+		uni.navigateTo({ url: '/pages/detail/index?type=article&id=' + item.bindId })
+		return
+	}
+	if (item.bindId > 0 && item.bindType === 'moments') {
+		uni.navigateTo({ url: '/pages/detail/index?type=moment&id=' + item.bindId })
+		return
+	}
+	if (item.bindType === 'user' && item.bindId > 0) {
+		uni.navigateTo({ url: '/pages/author/index?uid=' + item.bindId })
+	}
+}
+
+async function markAllRead(): Promise<void> {
+	if (unread.value === 0) return
+	try {
+		await readAllNotifications()
+		for (let i = 0; i < list.value.length; i++) list.value[i].isRead = true
+		unread.value = 0
+		toast('已全部标为已读', 'success')
+	} catch (e) {
+		// 错误提示由请求层给出
+	}
+}
+
+function goLogin(): void {
+	toLogin()
+}
+
+onLoad(() => {
+	const info = uni.getWindowInfo()
+	statusBarHeight.value = Number(info.statusBarHeight ?? 0)
+})
+
+onMounted(() => {
+	load(true)
+})
+
+onShow(() => {
+	if (isLogin.value && list.value.length === 0) load(true)
+	else if (isLogin.value) refreshUnread()
+})
+
+onPullDownRefresh(() => {
+	finished.value = false
+	load(true).then(() => {
+		uni.stopPullDownRefresh()
+	})
+})
+
+onReachBottom(() => {
+	loadMore()
+})
+</script>
+
+<style>
+.page {
+	flex: 1;
+	background-color: #f5f5f5;
+}
+
+.header {
+	flex-direction: row;
+	align-items: center;
+	padding-left: 16px;
+	padding-right: 16px;
+	padding-bottom: 10px;
+	background-color: #ffffff;
+}
+
+.header-title {
+	flex: 1;
+	font-size: 16px;
+	font-weight: 600;
+	color: #1d1d1f;
+}
+
+.header-action {
+	padding-left: 10px;
+	padding-right: 2px;
+}
+
+.header-action-text {
+	font-size: 12px;
+	color: #ff2442;
+}
+
+.state {
+	padding-top: 80px;
+	align-items: center;
+}
+
+.state-text {
+	font-size: 13px;
+	color: #8a8a8a;
+}
+
+.login-btn {
+	margin-top: 16px;
+	height: 34px;
+	padding-left: 22px;
+	padding-right: 22px;
+	border-radius: 17px;
+	background-color: #ff2442;
+	align-items: center;
+	justify-content: center;
+}
+
+.login-btn-text {
+	font-size: 13px;
+	color: #ffffff;
+	font-weight: 600;
+}
+
+.list {
+	margin-top: 8px;
+	background-color: #ffffff;
+}
+
+.row {
+	flex-direction: row;
+	align-items: flex-start;
+	padding: 14px 14px;
+	border-bottom-width: 1px;
+	border-bottom-style: solid;
+	border-bottom-color: #f6f6f6;
+}
+
+.row-main {
+	flex: 1;
+	margin-left: 10px;
+}
+
+.row-top {
+	flex-direction: row;
+	align-items: center;
+}
+
+.row-title {
+	flex: 1;
+	font-size: 13px;
+	font-weight: 600;
+	color: #1d1d1f;
+}
+
+.row-time {
+	margin-left: 8px;
+	font-size: 10px;
+	color: #b0b0b0;
+}
+
+.row-content {
+	margin-top: 4px;
+	font-size: 12px;
+	line-height: 18px;
+	color: #7a7a7a;
+}
+
+.row-content.is-unread {
+	color: #2f2f31;
+}
+
+.dot {
+	width: 7px;
+	height: 7px;
+	border-radius: 4px;
+	background-color: #ff2442;
+	margin-left: 6px;
+	margin-top: 8px;
+}
+
+.load-more {
+	padding-top: 14px;
+	padding-bottom: 20px;
+	align-items: center;
+}
+
+.load-more-text {
+	font-size: 12px;
+	color: #9a9a9a;
+}
+
+.tabbar-space {
+	height: 60px;
+}
+</style>

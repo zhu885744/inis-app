@@ -1,0 +1,282 @@
+<template>
+	<view class="comments">
+		<view class="comments-head">
+			<text class="comments-title">评论</text>
+			<text class="comments-count">{{ total }}</text>
+		</view>
+
+		<view v-if="!allow" class="comment-state">
+			<text class="comment-state-text">该内容已关闭评论</text>
+		</view>
+
+		<view v-else-if="loading && list.length === 0" class="comment-state">
+			<text class="comment-state-text">加载中…</text>
+		</view>
+
+		<view v-else-if="list.length === 0" class="comment-state">
+			<text class="comment-state-text">还没有评论，来说两句吧</text>
+		</view>
+
+		<view v-for="item in list" :key="item.id" class="comment">
+			<UserAvatar :src="item.authorAvatar" :name="item.authorName" :size="32"></UserAvatar>
+
+			<view class="comment-main">
+				<view class="comment-top">
+					<text class="comment-name ellipsis">{{ item.authorName }}</text>
+					<text class="comment-time">{{ item.timeText }}</text>
+				</view>
+				<text class="comment-text">{{ item.content }}</text>
+
+				<view class="comment-actions">
+					<text class="comment-reply" @click="onReply(item)">回复</text>
+				</view>
+
+				<view v-for="reply in item.replies" :key="reply.id" class="reply">
+					<text class="reply-name">{{ reply.authorName }}</text>
+					<text class="reply-text">{{ reply.content }}</text>
+				</view>
+			</view>
+		</view>
+
+		<view v-if="!finished && list.length > 0" class="comment-more" @click="load(false)">
+			<text class="comment-more-text">{{ loading ? '加载中…' : '查看更多评论' }}</text>
+		</view>
+	</view>
+</template>
+
+<script setup>
+import { onMounted, ref, watch } from 'vue'
+import UserAvatar from '@/components/UserAvatar.uvue'
+import { getComments } from '@/api/comment'
+import { plainText } from '@/utils/markdown'
+import { formatTime } from '@/utils/helper'
+
+/**
+ * 评论列表
+ *
+ * comment/flat 返回根评论 + 每条根评论下扁平的 replies（含所有层级后代），
+ * 这里只做一层缩进展示，避免在列表里重建树。
+ *
+ * 发表评论由页面负责：本组件只负责展示与「回复」事件，
+ * 页面发射完毕后把 refreshKey 加一即可让列表重新拉取。
+ */
+const props = defineProps({
+	bindId: {
+		type: Number,
+		default: 0
+	},
+	bindType: {
+		type: String,
+		default: 'article'
+	},
+	allow: {
+		type: Boolean,
+		default: true
+	},
+	refreshKey: {
+		type: Number,
+		default: 0
+	}
+})
+
+const emit = defineEmits(['loaded', 'reply'])
+
+const list = ref<any[]>([])
+const total = ref(0)
+const loading = ref(false)
+const finished = ref(false)
+const pageNo = ref(0)
+
+function normalizeReply(item: any): any {
+	const author = item.result == null || item.result.author == null ? null : item.result.author
+	const name = author == null || author.nickname == null ? '匿名用户' : `${author.nickname}`
+	return {
+		id: Number(item.id ?? 0),
+		content: plainText(item.content),
+		authorName: name
+	}
+}
+
+function normalize(item: any): any {
+	const author = item.result == null || item.result.author == null ? null : item.result.author
+	const name = author == null || author.nickname == null ? '匿名用户' : `${author.nickname}`
+	const avatar = author == null || author.avatar == null ? '' : `${author.avatar}`
+	const replies: any[] = []
+	if (Array.isArray(item.replies)) {
+		const rows = item.replies as any[]
+		for (let i = 0; i < rows.length; i++) replies.push(normalizeReply(rows[i]))
+	}
+	return {
+		id: Number(item.id ?? 0),
+		pid: Number(item.pid ?? 0),
+		uid: Number(item.uid ?? 0),
+		content: plainText(item.content),
+		authorName: name,
+		authorAvatar: avatar,
+		timeText: formatTime(item.create_time),
+		replies: replies
+	}
+}
+
+async function load(reset: boolean): Promise<void> {
+	if (loading.value) return
+	if (props.bindId <= 0) return
+	if (!reset && finished.value) return
+
+	loading.value = true
+	const nextPage = reset ? 1 : pageNo.value + 1
+
+	try {
+		const result: any = await getComments(props.bindId, props.bindType, nextPage, 10)
+		const rows: any[] = result == null || result.data == null ? [] : result.data
+		const mapped: any[] = []
+		for (let i = 0; i < rows.length; i++) mapped.push(normalize(rows[i]))
+
+		if (reset) list.value = mapped
+		else list.value = list.value.concat(mapped)
+
+		pageNo.value = nextPage
+		total.value = Number(result == null ? 0 : result.count) || list.value.length
+		finished.value = rows.length < 10
+		emit('loaded', total.value)
+	} catch (e) {
+		finished.value = true
+	} finally {
+		loading.value = false
+	}
+}
+
+function onReply(item: any): void {
+	emit('reply', item)
+}
+
+watch(
+	() => props.refreshKey,
+	() => {
+		finished.value = false
+		load(true)
+	}
+)
+
+watch(
+	() => props.bindId,
+	() => {
+		finished.value = false
+		load(true)
+	}
+)
+
+onMounted(() => {
+	if (props.allow) load(true)
+})
+</script>
+
+<style>
+.comments {
+	margin-top: 10px;
+	padding: 14px 12px 20px 12px;
+	background-color: #ffffff;
+}
+
+.comments-head {
+	flex-direction: row;
+	align-items: center;
+	margin-bottom: 6px;
+}
+
+.comments-title {
+	font-size: 15px;
+	font-weight: 600;
+	color: #1d1d1f;
+}
+
+.comments-count {
+	margin-left: 6px;
+	font-size: 12px;
+	color: #8a8a8a;
+}
+
+.comment-state {
+	padding-top: 22px;
+	padding-bottom: 22px;
+	align-items: center;
+}
+
+.comment-state-text {
+	font-size: 12px;
+	color: #9a9a9a;
+}
+
+.comment {
+	flex-direction: row;
+	margin-top: 14px;
+}
+
+.comment-main {
+	flex: 1;
+	margin-left: 8px;
+}
+
+.comment-top {
+	flex-direction: row;
+	align-items: center;
+}
+
+.comment-name {
+	flex: 1;
+	font-size: 12px;
+	color: #4b4b4b;
+}
+
+.comment-time {
+	margin-left: 6px;
+	font-size: 10px;
+	color: #b0b0b0;
+}
+
+.comment-text {
+	margin-top: 4px;
+	font-size: 14px;
+	line-height: 21px;
+	color: #1d1d1f;
+}
+
+.comment-actions {
+	flex-direction: row;
+	margin-top: 4px;
+}
+
+.comment-reply {
+	font-size: 11px;
+	color: #8a8a8a;
+}
+
+.reply {
+	margin-top: 8px;
+	padding: 8px;
+	border-radius: 6px;
+	background-color: #f7f7f7;
+}
+
+.reply-name {
+	font-size: 11px;
+	color: #7a7a7a;
+}
+
+.reply-text {
+	margin-top: 2px;
+	font-size: 13px;
+	line-height: 19px;
+	color: #1d1d1f;
+}
+
+.comment-more {
+	margin-top: 16px;
+	align-items: center;
+}
+
+.comment-more-text {
+	font-size: 12px;
+	color: #ff2442;
+}
+</style>

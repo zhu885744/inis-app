@@ -38,7 +38,7 @@ const props = defineProps({
 	}
 })
 
-const emit = defineEmits(['tap'])
+const emit = defineEmits(['open'])
 
 function coverHeight(): number {
 	const id = Number(props.note.id ?? 0)
@@ -61,7 +61,7 @@ function likeText(): string {
 }
 
 function onTap(): void {
-	emit('tap', props.note)
+	emit('open', props.note)
 }
 </script>
 

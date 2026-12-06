@@ -52,10 +52,28 @@ export function applyLogin(result: LoginResult | null): void {
 
 /** 清空登录态 */
 export function clearLogin(): void {
-  token.value = ''
-  user.value = null
-  clearToken()
-  clearUserCache()
+	token.value = ''
+	user.value = null
+	clearToken()
+	clearUserCache()
+}
+
+/**
+ * 更新本地用户资料（编辑资料 / 修改头像后调用）
+ *
+ * 只合并传入的字段，其余保持原样；同步写回缓存，冷启动仍是新资料。
+ */
+export function updateLocalUser(patch: any): void {
+	if (patch == null) return
+	const base = user.value == null ? {} : user.value
+	const next: any = { ...base }
+	const keys = Object.keys(patch)
+	for (let i = 0; i < keys.length; i++) {
+		const key = keys[i]
+		if (patch[key] != null) next[key] = patch[key]
+	}
+	user.value = next
+	setCachedUser(next)
 }
 
 /** 账号密码登录 */
